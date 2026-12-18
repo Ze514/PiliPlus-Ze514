@@ -1,4 +1,3 @@
-import 'package:PiliPlus/utils/dlna_utils.dart';
 import 'package:dlna_dart/dlna.dart';
 import 'package:dlna_dart/xmlParser.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -19,22 +18,15 @@ DLNADevice deviceWithControlUrl(String path) => DLNADevice(
 );
 
 void main() {
-  test('legacy Lebo control URL resolves before sending a cast request', () {
+  test('legacy Lebo control URL is joined by dlna_dart itself', () {
+    // dlna_dart 0.1.3+ 已处理 `_urn:...` 这类不是 URI scheme 的路径，
+    // 不再需要在应用层补 `./` 前缀（那样会得到带 `/./` 的地址）。
     final device = deviceWithControlUrl(
       '_urn:schemas-upnp-org:service:AVTransport_control',
     );
-    expect(() => device.controlURL('AVTransport'), throwsFormatException);
-
-    normalizeLegacyDlnaControlUrls(device);
-
     expect(
       device.controlURL('AVTransport'),
       'http://192.0.2.1:49152/_urn:schemas-upnp-org:service:AVTransport_control',
-    );
-    normalizeLegacyDlnaControlUrls(device);
-    expect(
-      device.info.serviceList.single['controlURL'],
-      './_urn:schemas-upnp-org:service:AVTransport_control',
     );
   });
 
@@ -47,7 +39,6 @@ void main() {
     ]) {
       final device = deviceWithControlUrl(path);
       final original = device.controlURL('AVTransport');
-      normalizeLegacyDlnaControlUrls(device);
       expect(device.info.serviceList.single['controlURL'], path);
       expect(device.controlURL('AVTransport'), original);
     }
@@ -69,7 +60,6 @@ void main() {
         ],
       ),
     );
-    normalizeLegacyDlnaControlUrls(device);
     for (final service in ['AVTransport', 'RenderingControl']) {
       expect(
         device.controlURL(service),

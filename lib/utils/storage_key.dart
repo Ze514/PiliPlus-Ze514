@@ -142,7 +142,7 @@ abstract final class SettingBoxKey {
       banWordRegexForDyn = 'banWordRegexForDyn',
       enableLog = 'enableLog',
       memberTab = 'memberTab',
-      dynamicDetailRatio = 'dynamicDetailRatio',
+      dynamicDetailRatioV2 = 'dynamicDetailRatioV2',
       directExitOnBack = 'directExitOnBack',
       quickFavId = 'quickFavId',
       showFsScreenshotBtn = 'showFsScreenshotBtn',

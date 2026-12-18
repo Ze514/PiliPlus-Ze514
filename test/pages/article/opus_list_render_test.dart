@@ -42,7 +42,6 @@ Widget _app(List<ArticleContentModel> opus) => MaterialApp(
         OpusContent(
           opus: opus,
           images: () => const [],
-          maxWidth: 360,
           opusId: '53698541',
           reverse: false,
         ),
