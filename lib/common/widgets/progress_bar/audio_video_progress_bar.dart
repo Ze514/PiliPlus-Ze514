@@ -45,6 +45,7 @@ class ProgressBar extends LeafRenderObjectWidget {
     this.onDragStart,
     this.onDragUpdate,
     this.onDragEnd,
+    this.onDragCancel,
     this.barHeight = 5.0,
     required this.baseBarColor,
     required this.progressBarColor,
@@ -129,6 +130,9 @@ class ProgressBar extends LeafRenderObjectWidget {
   /// This method is called directly before [onSeek].
   final VoidCallback? onDragEnd;
 
+  /// A callback when the drag is cancelled (e.g. by pointer cancellation).
+  final VoidCallback? onDragCancel;
+
   /// The vertical thickness of the progress bar.
   final double barHeight;
 
@@ -200,6 +204,7 @@ class ProgressBar extends LeafRenderObjectWidget {
       onDragStart: onDragStart,
       onDragUpdate: onDragUpdate,
       onDragEnd: onDragEnd,
+      onDragCancel: onDragCancel,
       barHeight: barHeight,
       baseBarColor: baseBarColor,
       progressBarColor: progressBarColor,
@@ -227,6 +232,7 @@ class ProgressBar extends LeafRenderObjectWidget {
       ..onDragStart = onDragStart
       ..onDragUpdate = onDragUpdate
       ..onDragEnd = onDragEnd
+      ..onDragCancel = onDragCancel
       ..barHeight = barHeight
       ..baseBarColor = baseBarColor
       ..progressBarColor = progressBarColor
@@ -353,6 +359,7 @@ class RenderProgressBar extends RenderBox implements MouseTrackerAnnotation {
     ThumbDragStartCallback? onDragStart,
     ThumbDragUpdateCallback? onDragUpdate,
     VoidCallback? onDragEnd,
+    VoidCallback? onDragCancel,
     required this._barHeight,
     required this._baseBarColor,
     required this._progressBarColor,
@@ -367,6 +374,7 @@ class RenderProgressBar extends RenderBox implements MouseTrackerAnnotation {
   }) : _onDragStartUserCallback = onDragStart,
        _onDragUpdateUserCallback = onDragUpdate,
        _onDragEndUserCallback = onDragEnd,
+       _onDragCancelUserCallback = onDragCancel,
        _thumbRadius = thumbRadius,
        _thumbGlowRadius = thumbGlowRadius,
        _paintThumbGlow = thumbGlowRadius > thumbRadius,
@@ -376,7 +384,10 @@ class RenderProgressBar extends RenderBox implements MouseTrackerAnnotation {
         ..onStart = _onDragStart
         ..onUpdate = _onDragUpdate
         ..onEnd = _onDragEnd
-        ..onCancel = _finishDrag;
+        ..onCancel = () {
+          _onDragCancelUserCallback?.call();
+          _finishDrag();
+        };
     }
     if (!_userIsDraggingThumb) {
       _thumbValue = _proportionOfTotal(_progress);
@@ -555,6 +566,16 @@ class RenderProgressBar extends RenderBox implements MouseTrackerAnnotation {
       return;
     }
     _onDragEndUserCallback = value;
+  }
+
+  /// A callback when the drag is cancelled.
+  VoidCallback? get onDragCancel => _onDragCancelUserCallback;
+  VoidCallback? _onDragCancelUserCallback;
+  set onDragCancel(VoidCallback? value) {
+    if (value == _onDragCancelUserCallback) {
+      return;
+    }
+    _onDragCancelUserCallback = value;
   }
 
   /// The vertical thickness of the bar that the thumb moves along.

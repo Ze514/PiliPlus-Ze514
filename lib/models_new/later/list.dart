@@ -7,6 +7,7 @@ import 'package:PiliPlus/models_new/later/stat.dart';
 import 'package:PiliPlus/models_new/video/video_detail/dimension.dart';
 import 'package:PiliPlus/pages/common/multi_select/base.dart';
 import 'package:PiliPlus/utils/duration_utils.dart';
+import 'package:PiliPlus/utils/playback_progress.dart';
 import 'package:material_ui/material_ui.dart'
     show ColorScheme, Widget, Positioned;
 
@@ -59,9 +60,12 @@ class LaterItemModel with MultiSelectData {
       : null;
 
   Iterable<Widget> progressIndicator(ColorScheme colorScheme) sync* {
+    final completed =
+        progress == -1 ||
+        PlaybackProgress.isCompletedSeconds(progress, duration);
     if (progress != null && progress != 0) {
       yield PBadge(
-        text: progress == -1
+        text: completed
             ? '已看完'
             : '${DurationUtils.formatDuration(progress)}/${DurationUtils.formatDuration(duration)}',
         right: 6,
@@ -75,7 +79,7 @@ class LaterItemModel with MultiSelectData {
         child: VideoProgressIndicator(
           color: colorScheme.primary,
           backgroundColor: colorScheme.secondaryContainer,
-          progress: progress == -1 ? 1 : progress! / duration!,
+          progress: completed ? 1 : progress! / duration!,
         ),
       );
     } else if (duration! > 0) {

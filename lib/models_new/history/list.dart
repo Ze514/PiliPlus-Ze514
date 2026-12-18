@@ -4,6 +4,7 @@ import 'package:PiliPlus/models_new/history/history.dart';
 import 'package:PiliPlus/pages/common/multi_select/base.dart';
 import 'package:PiliPlus/utils/duration_utils.dart';
 import 'package:PiliPlus/utils/extension/iterable_ext.dart';
+import 'package:PiliPlus/utils/playback_progress.dart';
 import 'package:material_ui/material_ui.dart'
     show ColorScheme, Widget, Positioned;
 
@@ -46,8 +47,11 @@ class HistoryItemModel with MultiSelectData {
       : null;
 
   Iterable<Widget> progressIndicator(ColorScheme colorScheme) sync* {
+    final completed =
+        progress == -1 ||
+        PlaybackProgress.isCompletedSeconds(progress, duration);
     yield PBadge(
-      text: progress == -1
+      text: completed
           ? '已看完'
           : '${DurationUtils.formatDuration(progress)}/${DurationUtils.formatDuration(duration)}',
       right: 6.0,
@@ -62,7 +66,7 @@ class HistoryItemModel with MultiSelectData {
         child: VideoProgressIndicator(
           color: colorScheme.primary,
           backgroundColor: colorScheme.secondaryContainer,
-          progress: progress == -1 ? 1 : progress! / duration!,
+          progress: completed ? 1 : progress! / duration!,
         ),
       );
     }
@@ -72,12 +76,17 @@ class HistoryItemModel with MultiSelectData {
   /// while the player expects milliseconds.
   ///
   /// The history API uses `-1` to indicate that the video has been fully watched.
-  /// When reopened, playback should start from the beginning to avoid resuming from
-  /// the last playback position associated with the video streaming account.
+  /// 距结尾 1 秒内也按已看完处理。When reopened, playback should start from the
+  /// beginning to avoid resuming from the last playback position associated with
+  /// the video streaming account.
   int? get playbackProgress {
     final progress = this.progress;
     if (progress == null) return null;
-    return progress == -1 ? 0 : progress * Duration.millisecondsPerSecond;
+    if (progress == -1 ||
+        PlaybackProgress.isCompletedSeconds(progress, duration)) {
+      return 0;
+    }
+    return progress * Duration.millisecondsPerSecond;
   }
 
   HistoryItemModel({

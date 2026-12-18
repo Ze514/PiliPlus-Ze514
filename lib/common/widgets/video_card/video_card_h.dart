@@ -11,6 +11,7 @@ import 'package:PiliPlus/models_new/video/video_detail/dimension.dart';
 import 'package:PiliPlus/utils/date_utils.dart';
 import 'package:PiliPlus/utils/duration_utils.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
+import 'package:PiliPlus/utils/playback_progress.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -38,6 +39,9 @@ class VideoCardH extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final progress = videoItem.progress;
+    final completed =
+        progress == -1 ||
+        PlaybackProgress.isCompletedSeconds(progress, videoItem.duration);
     return Material(
       type: .transparency,
       child: Stack(
@@ -75,7 +79,7 @@ class VideoCardH extends StatelessWidget {
                         ),
                       if (progress != null && progress != 0) ...[
                         PBadge(
-                          text: progress == -1
+                          text: completed
                               ? '已看完'
                               : '${DurationUtils.formatDuration(progress)}/${DurationUtils.formatDuration(videoItem.duration)}',
                           right: 6,
@@ -90,7 +94,7 @@ class VideoCardH extends StatelessWidget {
                             color: theme.colorScheme.primary,
                             backgroundColor:
                                 theme.colorScheme.secondaryContainer,
-                            progress: progress == -1
+                            progress: completed
                                 ? 1
                                 : progress / videoItem.duration,
                           ),

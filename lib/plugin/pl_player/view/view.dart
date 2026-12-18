@@ -947,6 +947,8 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
       plPlayerController.position.value =
           plPlayerController.videoPlayerController?.state.position.inSeconds ??
           0;
+      // 只是横向拖动但没有真正提交 seek：恢复拖动开始时临时暂停的播放
+      plPlayerController.cancelSeek();
     }
     plPlayerController.onSeekEnd();
   }
@@ -1263,6 +1265,12 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
 
   void _onPointerCancel(PointerCancelEvent event) {
     _pendingFullScreenToggle = null;
+    if (_gestureType == .horizontal) {
+      plPlayerController.cancelSeek();
+      plPlayerController.onSeekEnd();
+      _gestureType = null;
+      _initialFocalPoint = null;
+    }
   }
 
   void _onPointerPanZoomUpdate(PointerPanZoomUpdateEvent event) {

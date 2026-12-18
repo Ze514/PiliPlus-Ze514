@@ -1,4 +1,4 @@
-import 'dart:async' show StreamSubscription, Timer, unawaited;
+import 'dart:async' show Completer, StreamSubscription, Timer, unawaited;
 import 'dart:convert' show ascii, utf8;
 import 'dart:io' show Platform;
 import 'dart:math' show max, min;
@@ -30,6 +30,7 @@ import 'package:PiliPlus/plugin/pl_player/models/video_fit_type.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/danmaku_options.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/fullscreen.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/playback_recovery_state.dart';
+import 'package:PiliPlus/plugin/pl_player/utils/seek_pause_state.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/source_operation_gate.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/source_recovery_policy.dart';
 import 'package:PiliPlus/plugin/pl_player/widgets/screenshot_layout.dart';
@@ -51,6 +52,7 @@ import 'package:PiliPlus/utils/ios/pip_helper.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:PiliPlus/utils/play_url_expiry.dart';
+import 'package:PiliPlus/utils/playback_progress.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
@@ -166,6 +168,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   final _sourceGate = SourceOperationGate();
   final _recoveryPolicy = SourceRecoveryPolicy();
   final _playbackIntent = PlaybackRecoveryState();
+  final _seekPause = SeekPauseState();
+  void Function()? _seekReadinessCancel;
   Timer? _sourceExpiryTimer;
   Timer? _recoveryRetryTimer;
   Future<bool>? _recoveryFuture;
@@ -248,6 +252,34 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
   int get sourceGeneration => _sourceGeneration;
 
+  bool get _isPlayerPlaying =>
+      playerStatus.isPlaying || (_videoPlayerController?.state.playing ?? false);
+
+  /// seek 开始时若正在播放：立刻临时暂停（保留播放意图），等 seek 完成后再恢复。
+  /// 原本就是暂停状态时不暂停，也不安排恢复。
+  void _beginSeekPauseIfNeeded() {
+    if (isLive || _playerCount == 0) return;
+    final playing = _isPlayerPlaying;
+    if (playing) {
+      // 播放中但意图可能未初始化，确保临时暂停不会让后续自动恢复失效。
+      _playbackIntent.requestAutoplay();
+    }
+    if (_seekPause.beginSeek(playing: playing)) {
+      unawaited(pause(userInitiated: false, isInterrupt: true));
+    }
+  }
+
+  void _cancelSeekReadinessWait() {
+    final cancel = _seekReadinessCancel;
+    _seekReadinessCancel = null;
+    cancel?.call();
+  }
+
+  void _clearSeekPauseState() {
+    _seekPause.clear();
+    _cancelSeekReadinessWait();
+  }
+
   void resetPauseIntent() {
     _playbackIntent.resetForNewOwner();
     _invalidateSourceRecovery();
@@ -305,6 +337,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     _stopSourceExpiryTimer();
     _cancelRecoveryRetry();
     _recoveryPolicy.resetForNewSource();
+    _clearSeekPauseState();
   }
 
   void _scheduleRecoveryRetry() {
@@ -1061,6 +1094,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     bool Function()? canAutoplay,
   }) async {
     if (isCurrent != null && !isCurrent()) return;
+    _clearSeekPauseState();
     if (autoplay) _playbackIntent.requestAutoplay();
     final generation = _sourceGate.begin();
     bool valid() => _sourceGate.isCurrent(
@@ -1619,7 +1653,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     }
   }
 
-  Future<void> seek(
+  /// 执行底层 seek。返回是否成功提交（[Player.seek] 抛错时为 false）。
+  Future<bool> seek(
     Duration position, {
     bool isSeek = false,
     bool recordIntent = true,
@@ -1629,20 +1664,32 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       _playbackIntent.seek(position);
       _cancelRecoveryRetry();
     }
-    if (isSeek) {
-      /// 拖动进度条调节时，不等待第一帧，防止抖动
-      await _videoPlayerController?.stream.buffer.first;
+    if (isSeek && (_videoPlayerController?.state.playing ?? false)) {
+      // 拖动进度条调节时，不等待第一帧，防止抖动。
+      // 暂停状态下 buffer 可能不会更新，不能无限等；超时直接继续。
+      try {
+        await _videoPlayerController!.stream.buffer.first.timeout(
+          const Duration(milliseconds: 150),
+          onTimeout: () => Duration.zero,
+        );
+      } catch (_) {}
     }
     danmakuController?.clear();
     try {
       await _videoPlayerController?.seek(position);
       _updateIOSPip(position);
+      return true;
     } catch (e) {
       if (kDebugMode) debugPrint('seek failed: $e');
+      return false;
     }
   }
 
-  /// 跳转至指定位置
+  /// 跳转至指定位置。
+  ///
+  /// 所有 seek 入口统一走这里：播放中开始 seek 会立即临时暂停（不改变播放意图），
+  /// 等新位置可播放后自动恢复；原本暂停则保持暂停。连续 seek 时由代际保证只有
+  /// 最后一次完成后才恢复，失败/超时保持暂停。
   Future<void> seekTo(Duration position, {bool isSeek = true}) async {
     if (_playerCount == 0) {
       return;
@@ -1650,21 +1697,176 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     if (position < Duration.zero) {
       position = Duration.zero;
     }
+    if (isLive) {
+      _playbackIntent.seek(position);
+      _lastSeekAt = DateTime.now();
+      _cancelRecoveryRetry();
+      _heartDuration = position.inSeconds;
+      if (duration.value != 0) {
+        await seek(position, isSeek: isSeek, recordIntent: false);
+      } else {
+        _subForSeek?.cancel();
+        _subForSeek = duration.listen((_) {
+          unawaited(seek(position, isSeek: isSeek, recordIntent: false));
+          _cancelSubForSeek();
+        });
+      }
+      return;
+    }
+
+    final playing = _isPlayerPlaying;
+    if (playing) {
+      _playbackIntent.requestAutoplay();
+    }
+    if (_seekPause.beginSeek(playing: playing)) {
+      await pause(userInitiated: false, isInterrupt: true);
+    }
+
+    final generation = _seekPause.commitSeek();
+    _cancelSeekReadinessWait();
+    final shouldResume = _seekPause.shouldResume(generation);
     _playbackIntent.seek(position);
     _lastSeekAt = DateTime.now();
     _cancelRecoveryRetry();
     _heartDuration = position.inSeconds;
 
     if (duration.value != 0) {
-      seek(position, isSeek: isSeek, recordIntent: false);
+      unawaited(
+        _performSeekAndMaybeResume(
+          position: position,
+          generation: generation,
+          isSeek: isSeek,
+          shouldResume: shouldResume,
+        ),
+      );
     } else {
       // if (kDebugMode) debugPrint('seek duration else');
       _subForSeek?.cancel();
       _subForSeek = duration.listen((_) {
-        seek(position, isSeek: isSeek, recordIntent: false);
+        unawaited(
+          _performSeekAndMaybeResume(
+            position: position,
+            generation: generation,
+            isSeek: isSeek,
+            shouldResume: shouldResume,
+          ),
+        );
         _cancelSubForSeek();
       });
     }
+  }
+
+  Future<void> _performSeekAndMaybeResume({
+    required Duration position,
+    required int generation,
+    required bool isSeek,
+    required bool shouldResume,
+  }) async {
+    // 已有更新的 seek 提交，旧的 seek 不能覆盖新位置。
+    if (generation != _seekPause.generation) return;
+    final player = _videoPlayerController;
+    if (player == null) {
+      if (shouldResume) _seekPause.abort(generation);
+      return;
+    }
+    final ok = await seek(position, isSeek: isSeek, recordIntent: false);
+    if (!shouldResume) return;
+    if (!ok) {
+      _seekPause.abort(generation);
+      return;
+    }
+    if (!_seekPause.shouldResume(generation)) return;
+    final ready = await _waitForSeekReady(player, position, generation);
+    if (!ready) {
+      _seekPause.abort(generation);
+      return;
+    }
+    if (!_seekPause.takeResume(generation)) return;
+    if (!wantsPlayback) return;
+    if (canPlayInLifecycle) {
+      await play(hideControls: false, userInitiated: false);
+    } else {
+      deferPlaybackUntilForeground();
+    }
+  }
+
+  static const _seekReadyTimeout = Duration(seconds: 8);
+
+  /// 等新位置可播放：播放位置到达目标（或片尾完成）即视为 seek 完成。
+  /// 超时返回 false，由调用方保持暂停。
+  Future<bool> _waitForSeekReady(
+    Player player,
+    Duration target,
+    int generation,
+  ) {
+    if (generation != _seekPause.generation) return Future.value(false);
+
+    bool ready() {
+      final duration = player.state.duration;
+      if (player.state.completed &&
+          duration > Duration.zero &&
+          target >= duration - const Duration(seconds: 1)) {
+        return true;
+      }
+      return isSeekTargetReached(
+        position: player.state.position,
+        target: target,
+        duration: duration,
+      );
+    }
+
+    if (ready()) return Future.value(true);
+
+    final completer = Completer<bool>();
+    final subscriptions = <StreamSubscription>[];
+    Timer? timer;
+    late void Function() cancel;
+    void cleanup() {
+      timer?.cancel();
+      timer = null;
+      for (final subscription in subscriptions) {
+        unawaited(subscription.cancel());
+      }
+      subscriptions.clear();
+      if (_seekReadinessCancel == cancel) {
+        _seekReadinessCancel = null;
+      }
+    }
+
+    void finish(bool value) {
+      if (completer.isCompleted) return;
+      completer.complete(value);
+      cleanup();
+    }
+
+    void check() {
+      if (completer.isCompleted) return;
+      if (!_seekPause.shouldResume(generation)) {
+        finish(false);
+        return;
+      }
+      if (ready()) finish(true);
+    }
+
+    cancel = () => finish(false);
+    _seekReadinessCancel = cancel;
+    timer = Timer(_seekReadyTimeout, () => finish(false));
+    subscriptions.add(player.stream.position.listen((_) => check()));
+    subscriptions.add(player.stream.completed.listen((_) => check()));
+    check();
+    return completer.future;
+  }
+
+  /// 取消一次尚未提交 seek 的拖动（或手势被取消）：
+  /// 如果当时是为了 seek 才暂停的，恢复播放。
+  Future<void> cancelSeek() async {
+    if (!_seekPause.hasPendingResume) return;
+    _clearSeekPauseState();
+    if (!wantsPlayback || !canPlayInLifecycle) {
+      if (wantsPlayback) deferPlaybackUntilForeground();
+      return;
+    }
+    await play(hideControls: false, userInitiated: false);
   }
 
   /// 设置倍速
@@ -1696,6 +1898,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }) async {
     if (_playerCount == 0) return;
     if (userInitiated) {
+      _clearSeekPauseState();
       _playbackIntent.requestPlay();
     } else if (!wantsPlayback) {
       return;
@@ -1819,6 +2022,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     bool userInitiated = true,
     bool isInterrupt = false,
   }) async {
+    if (userInitiated) _clearSeekPauseState();
     _playbackIntent.pause(userInitiated: userInitiated);
     await _videoPlayerController?.pause();
     playerStatus = .paused;
@@ -1845,6 +2049,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   void onSeekStart(int seekFrom) {
     seekPosition.value = seekFrom;
     isSeeking.value = true;
+    // 拖动进度条的一瞬间若正在播放，先临时暂停
+    _beginSeekPauseIfNeeded();
   }
 
   void onSeekEnd() {
@@ -1970,10 +2176,12 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   final RxBool mountSeekForwardButton = false.obs;
 
   void onDoubleTapSeekBackward() {
+    _beginSeekPauseIfNeeded();
     mountSeekBackwardButton.value = true;
   }
 
   void onDoubleTapSeekForward() {
+    _beginSeekPauseIfNeeded();
     mountSeekForwardButton.value = true;
   }
 
@@ -1986,6 +2194,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }
 
   void multiBackwardStart([_]) {
+    if (!isLive && !isSeeking.value) {
+      _beginSeekPauseIfNeeded();
+    }
     isSeeking.value = true;
     seekPosition.value = max(0, seekPosition.value - fastForBackwardInSeconds);
   }
@@ -2000,9 +2211,11 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }
 
   void onForwardBackward(Duration duration) {
-    seekTo(
-      duration.clamp(Duration.zero, videoPlayerController!.state.duration),
-    ).whenComplete(play);
+    if (isLive) return;
+    final player = videoPlayerController;
+    if (player == null) return;
+    // 是否恢复由 seekTo 根据 seek 前是否在播放决定；原本暂停则保持暂停。
+    seekTo(duration.clamp(Duration.zero, player.state.duration));
   }
 
   void doubleTapFuc(DoubleTapType type) {
@@ -2183,7 +2396,10 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         }
       case .completed:
         if (playerStatus.isCompleted &&
-            (durationInMilliseconds - positionInMilliseconds) <= 1000) {
+            PlaybackProgress.isCompletedMs(
+              positionInMilliseconds,
+              durationInMilliseconds,
+            )) {
           progress = -1;
         }
         return send();

@@ -59,6 +59,7 @@ import 'package:PiliPlus/utils/extension/nested_scroll_ext.dart';
 import 'package:PiliPlus/utils/extension/num_ext.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/play_url_expiry.dart';
+import 'package:PiliPlus/utils/playback_progress.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/reply_scheme_helper.dart';
@@ -324,10 +325,29 @@ class VideoDetailController extends GetxController
 
   late final watchProgress = GStorage.watchProgress;
   void cacheLocalProgress() {
-    if (plPlayerController.playerStatus.isCompleted) {
-      watchProgress.put(cid.value.toString(), entry.totalTimeMilli);
+    final cidStr = cid.value.toString();
+    final total = entry.totalTimeMilli;
+    final completed =
+        plPlayerController.playerStatus.isCompleted ||
+        PlaybackProgress.isCompletedMs(playedTime?.inMilliseconds, total);
+    if (completed && total > 0) {
+      if (watchProgress.get(cidStr) != total) {
+        watchProgress.put(cidStr, total);
+      }
     } else if (playedTime case final playedTime?) {
-      watchProgress.put(cid.value.toString(), playedTime.inMilliseconds);
+      watchProgress.put(cidStr, playedTime.inMilliseconds);
+    }
+  }
+
+  /// 播放位置变化：本地文件进入最后 1 秒时立即记为已看完，下次从头播放。
+  void updatePlayedTime(Duration position) {
+    playedTime = position;
+    if (isFileSource &&
+        PlaybackProgress.isCompletedMs(
+          position.inMilliseconds,
+          entry.totalTimeMilli,
+        )) {
+      cacheLocalProgress();
     }
   }
 
@@ -373,11 +393,13 @@ class VideoDetailController extends GetxController
       height: entry.ep?.height ?? entry.pageData?.height ?? 1,
     );
     if (watchProgress.get(cid.value.toString()) case final int progress?) {
-      if (progress >= entry.totalTimeMilli - 400) {
-        defaultST = Duration.zero;
-      } else {
-        defaultST = Duration(milliseconds: progress);
-      }
+      // 记忆进度落在最后 1 秒内视为已看完，起点归零；记录本身保留
+      defaultST = Duration(
+        milliseconds: PlaybackProgress.startPositionMs(
+          progress,
+          entry.totalTimeMilli,
+        ),
+      );
     } else {
       defaultST = Duration.zero;
     }
@@ -1195,11 +1217,14 @@ class VideoDetailController extends GetxController
 
       if (!fromReset) {
         final progress = args.remove('progress');
-        if (progress != null) {
-          defaultST = Duration(milliseconds: progress);
-        } else {
-          defaultST = Duration(milliseconds: data.lastPlayTime);
-        }
+        // 记忆播放（历史页 progress / 在线 last_play_time / PGC watch_progress）
+        // 统一的最后 1 秒「已看完」规则：落在最后 1 秒内则从 0 开始
+        defaultST = Duration(
+          milliseconds: PlaybackProgress.startPositionMs(
+            progress ?? data.lastPlayTime,
+            data.timeLength,
+          ),
+        );
       }
 
       if (!isUgc && !fromReset && plPlayerController.enablePgcSkip) {
@@ -1582,11 +1607,13 @@ class VideoDetailController extends GetxController
         !plPlayerController.playerStatus.isCompleted &&
         playedTime != null) {
       try {
+        final timeLength = data.timeLength;
         plPlayerController.makeHeartBeat(
-          data.timeLength != null
-              ? (data.timeLength! - playedTime!.inMilliseconds).abs() <= 1000
-                    ? -1
-                    : playedTime!.inSeconds
+          PlaybackProgress.isCompletedMs(
+                playedTime!.inMilliseconds,
+                timeLength,
+              )
+              ? -1
               : playedTime!.inSeconds,
           type: HeartBeatType.completed,
           isManual: true,

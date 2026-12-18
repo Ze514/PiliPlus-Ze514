@@ -12,6 +12,7 @@ import 'package:PiliPlus/utils/date_utils.dart';
 import 'package:PiliPlus/utils/duration_utils.dart';
 import 'package:PiliPlus/utils/extension/dimension_ext.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
+import 'package:PiliPlus/utils/playback_progress.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -124,6 +125,13 @@ class VideoCardHMemberVideo extends StatelessWidget {
                         Builder(
                           builder: (context) {
                             try {
+                              final history = videoItem.history!;
+                              final completed =
+                                  history.progress == -1 ||
+                                  PlaybackProgress.isCompletedSeconds(
+                                    history.progress,
+                                    history.duration,
+                                  );
                               return Positioned(
                                 left: 0,
                                 right: 0,
@@ -132,9 +140,9 @@ class VideoCardHMemberVideo extends StatelessWidget {
                                   color: theme.colorScheme.primary,
                                   backgroundColor:
                                       theme.colorScheme.secondaryContainer,
-                                  progress:
-                                      videoItem.history!.progress! /
-                                      videoItem.history!.duration!,
+                                  progress: completed
+                                      ? 1
+                                      : history.progress! / history.duration!,
                                 ),
                               );
                             } catch (_) {
@@ -145,12 +153,17 @@ class VideoCardHMemberVideo extends StatelessWidget {
                         Builder(
                           builder: (context) {
                             try {
+                              final history = videoItem.history!;
+                              final completed =
+                                  history.progress == -1 ||
+                                  PlaybackProgress.isCompletedSeconds(
+                                    history.progress,
+                                    history.duration,
+                                  );
                               return PBadge(
-                                text:
-                                    videoItem.history!.progress ==
-                                        videoItem.history!.duration
+                                text: completed
                                     ? '已看完'
-                                    : '${DurationUtils.formatDuration(videoItem.history!.progress)}/${DurationUtils.formatDuration(videoItem.history!.duration)}',
+                                    : '${DurationUtils.formatDuration(history.progress)}/${DurationUtils.formatDuration(history.duration)}',
                                 right: 6.0,
                                 bottom: 6.0,
                                 type: PBadgeType.gray,

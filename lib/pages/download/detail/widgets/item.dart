@@ -18,6 +18,7 @@ import 'package:PiliPlus/utils/duration_utils.dart';
 import 'package:PiliPlus/utils/extension/num_ext.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
+import 'package:PiliPlus/utils/playback_progress.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
@@ -276,7 +277,10 @@ class DetailItem extends StatelessWidget {
                                   padding: const .only(right: 6, bottom: 3),
                                   child: PBadge(
                                     isStack: false,
-                                    text: progress >= entry.totalTimeMilli - 400
+                                    text: PlaybackProgress.isCompletedMs(
+                                      progress,
+                                      entry.totalTimeMilli,
+                                    )
                                         ? '已看完'
                                         : '${DurationUtils.formatDuration(
                                                 progress ~/ 1000,
@@ -291,7 +295,9 @@ class DetailItem extends StatelessWidget {
                                   color: theme.colorScheme.primary,
                                   backgroundColor:
                                       theme.colorScheme.secondaryContainer,
-                                  progress: progress / entry.totalTimeMilli,
+                                  progress: entry.totalTimeMilli > 0
+                                      ? progress / entry.totalTimeMilli
+                                      : 0,
                                 ),
                               ],
                             ),

@@ -110,6 +110,9 @@ class BottomControl extends StatelessWidget {
                         onDragStart: onDragStart,
                         onDragUpdate: onDragUpdate,
                         onSeek: onSeek,
+                        onDragCancel: () {
+                          controller.cancelSeek();
+                        },
                         onHover: enableHover ? _onHover : null,
                         onExit: enableHover ? _onExit : null,
                       ),
